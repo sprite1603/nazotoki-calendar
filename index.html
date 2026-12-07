@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>謎解き予定 → カレンダー</title>
+<style>
+  :root {
+    --bg: #f5f4fa;
+    --card: #ffffff;
+    --text: #1f1d2b;
+    --muted: #6b6880;
+    --line: #e4e1ef;
+    --accent: #6b4fd8;
+    --accent-dark: #5239b8;
+    --error: #c0392b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.6;
+  }
+  main { max-width: 560px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 1.35rem; margin: 0 0 4px; }
+  .lead { color: var(--muted); font-size: .9rem; margin: 0 0 20px; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 18px;
+    margin-bottom: 16px;
+  }
+  label.field { display: block; font-weight: 600; margin-bottom: 8px; }
+  select {
+    width: 100%;
+    font-size: 1rem;
+    padding: 12px;
+    border-radius: 10px;
+    border: 1px solid var(--line);
+    background: #fff;
+    color: var(--text);
+  }
+  .check { display: flex; align-items: center; gap: 8px; margin-top: 14px; font-size: .95rem; }
+  .check input { width: 18px; height: 18px; }
+  button {
+    width: 100%;
+    font-size: 1.05rem;
+    font-weight: 700;
+    padding: 14px;
+    border: none;
+    border-radius: 12px;
+    background: var(--accent);
+    color: #fff;
+    cursor: pointer;
+  }
+  button:hover:not(:disabled) { background: var(--accent-dark); }
+  button:disabled { background: #c9c4dd; cursor: not-allowed; }
+  .status { font-size: .9rem; color: var(--muted); margin: 0 0 10px; }
+  .status.error { color: var(--error); }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { padding: 10px 0; border-top: 1px solid var(--line); }
+  li:first-child { border-top: none; }
+  .when { font-size: .85rem; color: var(--accent-dark); font-weight: 600; }
+  .title { font-weight: 600; }
+  .sub { font-size: .85rem; color: var(--muted); }
+  .note { font-size: .8rem; color: var(--muted); margin-top: 10px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>謎解き予定 → カレンダー</h1>
+  <p class="lead">メンバーを選んでボタンを押すと、その人が参加する予定をまとめて自分のカレンダーに追加できます。</p>
+
+  <div class="card">
+    <label class="field" for="member">メンバー</label>
+    <select id="member" disabled>
+      <option value="">読み込み中…</option>
+    </select>
+    <label class="check">
+      <input type="checkbox" id="past">
+      過去の予定も含める
+    </label>
+  </div>
+
+  <div class="card">
+    <button id="add" disabled>カレンダーに追加</button>
+    <p class="note">iPhone は Safari で開いて押すと「すべてを追加」が出ます。PC ではダウンロードされた nazotoki.ics を開いてください。</p>
+  </div>
+
+  <div class="card">
+    <p class="status" id="status">メンバーを選んでください。</p>
+    <ul id="list"></ul>
+  </div>
+</main>
+
+<script>
+  // ▼ GAS を「ウェブアプリ」としてデプロイしたときの URL を貼る
+  const GAS_URL = 'https://script.google.com/macros/s/ここにデプロイIDを貼る/exec';
+
+  const memberSel = document.getElementById('member');
+  const pastChk = document.getElementById('past');
+  const addBtn = document.getElementById('add');
+  const statusEl = document.getElementById('status');
+  const listEl = document.getElementById('list');
+  let requestNo = 0;
+
+  function setStatus(text, isError) {
+    statusEl.textContent = text;
+    statusEl.classList.toggle('error', !!isError);
+  }
+
+  function apiUrl(params) {
+    return GAS_URL + '?' + new URLSearchParams(params).toString();
+  }
+
+  async function api(params) {
+    const res = await fetch(apiUrl(params));
+    const data = await res.json();
+    if (data.error) throw new Error(data.error);
+    return data;
+  }
+
+  function formatWhen(ev) {
+    const opt = { month: 'numeric', day: 'numeric', weekday: 'short' };
+    if (ev.allDay) {
+      const [y, m, d] = ev.start.slice(0, 10).split('-').map(Number);
+      return new Date(y, m - 1, d).toLocaleDateString('ja-JP', opt) + '（終日）';
+    }
+    const s = new Date(ev.start);
+    return s.toLocaleDateString('ja-JP', opt) + ' ' +
+      s.toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
+  }
+
+  function render(events) {
+    listEl.innerHTML = '';
+    events.forEach(ev => {
+      const li = document.createElement('li');
+      const when = document.createElement('div');
+      when.className = 'when';
+      when.textContent = formatWhen(ev);
+      const title = document.createElement('div');
+      title.className = 'title';
+      title.textContent = ev.title;
+      const sub = document.createElement('div');
+      sub.className = 'sub';
+      sub.textContent = [ev.location, ev.group].filter(Boolean).join(' ・ ');
+      li.append(when, title, sub);
+      listEl.append(li);
+    });
+  }
+
+  async function loadEvents() {
+    const member = memberSel.value;
+    addBtn.disabled = true;
+    listEl.innerHTML = '';
+    if (!member) { setStatus('メンバーを選んでください。'); return; }
+
+    const no = ++requestNo;
+    setStatus('予定を読み込み中…');
+    try {
+      const data = await api({ action: 'events', member, past: pastChk.checked ? '1' : '0' });
+      if (no !== requestNo) return; // 途中で選び直した場合は古い結果を捨てる
+      if (data.events.length === 0) {
+        setStatus(`${member} さんの予定はありません。`);
+        return;
+      }
+      setStatus(`${member} さんの予定 ${data.events.length} 件を追加します。`);
+      render(data.events);
+      addBtn.disabled = false;
+    } catch (e) {
+      if (no !== requestNo) return;
+      setStatus('読み込みに失敗しました：' + e.message, true);
+    }
+  }
+
+  async function init() {
+    if (GAS_URL.includes('ここに')) {
+      setStatus('index.html の GAS_URL を設定してください。', true);
+      memberSel.innerHTML = '<option value="">未設定</option>';
+      return;
+    }
+    try {
+      const data = await api({ action: 'members' });
+      memberSel.innerHTML = '<option value="">選択してください</option>';
+      data.members.forEach(name => {
+        const o = document.createElement('option');
+        o.value = name;
+        o.textContent = name;
+        memberSel.append(o);
+      });
+      memberSel.disabled = false;
+
+      // 前回選んだメンバーを復元
+      let saved = '';
+      try { saved = localStorage.getItem('nazotoki-calendar-member') || ''; } catch (e) {}
+      if (saved && data.members.includes(saved)) {
+        memberSel.value = saved;
+        loadEvents();
+      }
+    } catch (e) {
+      memberSel.innerHTML = '<option value="">読み込み失敗</option>';
+      setStatus('メンバーの読み込みに失敗しました：' + e.message, true);
+    }
+  }
+
+  memberSel.addEventListener('change', () => {
+    try { localStorage.setItem('nazotoki-calendar-member', memberSel.value); } catch (e) {}
+    loadEvents();
+  });
+  pastChk.addEventListener('change', loadEvents);
+
+  addBtn.addEventListener('click', () => {
+    const member = memberSel.value;
+    if (!member) return;
+    location.href = apiUrl({ action: 'ics', member, past: pastChk.checked ? '1' : '0' });
+  });
+
+  init();
+</script>
+</body>
+</html>
