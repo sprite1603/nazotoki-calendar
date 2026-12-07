@@ -1,7 +1,7 @@
 // Notion「謎解き予定」から、ページ用のデータとメンバー別の .ics を作って _site/ に出力する
 // 実行: NOTION_API_KEY=ntn_xxx node scripts/build.mjs
 
-import { mkdir, writeFile, copyFile } from 'node:fs/promises';
+import { mkdir, writeFile, copyFile, cp } from 'node:fs/promises';
 
 const NOTION_DATABASE_ID = '371b37adbf34809ba194d9dfd55d8f2b';
 
@@ -185,6 +185,8 @@ const todayJst = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
 await mkdir(`${OUT}/ics`, { recursive: true });
 await mkdir(`${OUT}/data`, { recursive: true });
 await copyFile('index.html', `${OUT}/index.html`);
+await copyFile('manifest.webmanifest', `${OUT}/manifest.webmanifest`);
+await cp('icons', `${OUT}/icons`, { recursive: true });
 
 const memberList = [];
 for (const name of members) {
