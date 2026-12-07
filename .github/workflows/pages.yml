@@ -1,0 +1,43 @@
+name: Notion から予定を取得して公開
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:        # Actions タブの「Run workflow」で手動更新
+  schedule:
+    - cron: '0 * * * *'     # 1時間ごとに Notion の最新を反映（不要なら消してOK）
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Notion から予定を取得して .ics を作成
+        run: node scripts/build.mjs
+        env:
+          NOTION_API_KEY: ${{ secrets.NOTION_API_KEY }}
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

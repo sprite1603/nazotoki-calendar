@@ -45,19 +45,19 @@
   }
   .check { display: flex; align-items: center; gap: 8px; margin-top: 14px; font-size: .95rem; }
   .check input { width: 18px; height: 18px; }
-  button {
-    width: 100%;
+  a.button {
+    display: block;
+    text-align: center;
+    text-decoration: none;
     font-size: 1.05rem;
     font-weight: 700;
     padding: 14px;
-    border: none;
     border-radius: 12px;
     background: var(--accent);
     color: #fff;
-    cursor: pointer;
   }
-  button:hover:not(:disabled) { background: var(--accent-dark); }
-  button:disabled { background: #c9c4dd; cursor: not-allowed; }
+  a.button:hover { background: var(--accent-dark); }
+  a.button.disabled { background: #c9c4dd; pointer-events: none; }
   .status { font-size: .9rem; color: var(--muted); margin: 0 0 10px; }
   .status.error { color: var(--error); }
   ul { list-style: none; margin: 0; padding: 0; }
@@ -66,7 +66,7 @@
   .when { font-size: .85rem; color: var(--accent-dark); font-weight: 600; }
   .title { font-weight: 600; }
   .sub { font-size: .85rem; color: var(--muted); }
-  .note { font-size: .8rem; color: var(--muted); margin-top: 10px; }
+  .note { font-size: .8rem; color: var(--muted); margin: 10px 0 0; }
 </style>
 </head>
 <body>
@@ -86,8 +86,9 @@
   </div>
 
   <div class="card">
-    <button id="add" disabled>カレンダーに追加</button>
-    <p class="note">iPhone は Safari で開いて押すと「すべてを追加」が出ます。PC ではダウンロードされた nazotoki.ics を開いてください。</p>
+    <a class="button disabled" id="add" href="#">カレンダーに追加</a>
+    <p class="note">iPhone は Safari で開いて押すと「すべてを追加」が出ます。PC ではダウンロードされた .ics ファイルを開いてください。</p>
+    <p class="note" id="updated"></p>
   </div>
 
   <div class="card">
@@ -97,30 +98,26 @@
 </main>
 
 <script>
-  // ▼ GAS を「ウェブアプリ」としてデプロイしたときの URL を貼る
-  const GAS_URL = 'https://script.google.com/macros/s/ここにデプロイIDを貼る/exec';
-
   const memberSel = document.getElementById('member');
   const pastChk = document.getElementById('past');
   const addBtn = document.getElementById('add');
   const statusEl = document.getElementById('status');
   const listEl = document.getElementById('list');
-  let requestNo = 0;
+  const updatedEl = document.getElementById('updated');
+  let DATA = null;
 
   function setStatus(text, isError) {
     statusEl.textContent = text;
     statusEl.classList.toggle('error', !!isError);
   }
 
-  function apiUrl(params) {
-    return GAS_URL + '?' + new URLSearchParams(params).toString();
-  }
-
-  async function api(params) {
-    const res = await fetch(apiUrl(params));
-    const data = await res.json();
-    if (data.error) throw new Error(data.error);
-    return data;
+  // 予定の最終日（日本時間）が今日以降か（build.mjs と同じ判定）
+  function isUpcoming(ev) {
+    const last = ev.end || ev.start;
+    const ymd = last.includes('T')
+      ? new Date(new Date(last).getTime() + 9 * 3600e3).toISOString().slice(0, 10)
+      : last.slice(0, 10);
+    return ymd >= DATA.today;
   }
 
   function formatWhen(ev) {
@@ -134,8 +131,28 @@
       s.toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
   }
 
-  function render(events) {
+  function render() {
     listEl.innerHTML = '';
+    addBtn.classList.add('disabled');
+    addBtn.href = '#';
+
+    const name = memberSel.value;
+    if (!name) { setStatus('メンバーを選んでください。'); return; }
+    const member = DATA.members.find(m => m.name === name);
+    if (!member) { setStatus('メンバーが見つかりません。', true); return; }
+
+    const includePast = pastChk.checked;
+    const events = DATA.events.filter(ev =>
+      ev.members.includes(name) && (includePast || isUpcoming(ev)));
+
+    if (events.length === 0) {
+      setStatus(`${name} さんの予定はありません。`);
+      return;
+    }
+    setStatus(`${name} さんの予定 ${events.length} 件を追加します。`);
+    addBtn.href = `ics/${member.key}${includePast ? '-all' : ''}.ics`;
+    addBtn.classList.remove('disabled');
+
     events.forEach(ev => {
       const li = document.createElement('li');
       const when = document.createElement('div');
@@ -152,71 +169,41 @@
     });
   }
 
-  async function loadEvents() {
-    const member = memberSel.value;
-    addBtn.disabled = true;
-    listEl.innerHTML = '';
-    if (!member) { setStatus('メンバーを選んでください。'); return; }
-
-    const no = ++requestNo;
-    setStatus('予定を読み込み中…');
-    try {
-      const data = await api({ action: 'events', member, past: pastChk.checked ? '1' : '0' });
-      if (no !== requestNo) return; // 途中で選び直した場合は古い結果を捨てる
-      if (data.events.length === 0) {
-        setStatus(`${member} さんの予定はありません。`);
-        return;
-      }
-      setStatus(`${member} さんの予定 ${data.events.length} 件を追加します。`);
-      render(data.events);
-      addBtn.disabled = false;
-    } catch (e) {
-      if (no !== requestNo) return;
-      setStatus('読み込みに失敗しました：' + e.message, true);
-    }
-  }
-
   async function init() {
-    if (GAS_URL.includes('ここに')) {
-      setStatus('index.html の GAS_URL を設定してください。', true);
-      memberSel.innerHTML = '<option value="">未設定</option>';
-      return;
-    }
     try {
-      const data = await api({ action: 'members' });
-      memberSel.innerHTML = '<option value="">選択してください</option>';
-      data.members.forEach(name => {
-        const o = document.createElement('option');
-        o.value = name;
-        o.textContent = name;
-        memberSel.append(o);
-      });
-      memberSel.disabled = false;
-
-      // 前回選んだメンバーを復元
-      let saved = '';
-      try { saved = localStorage.getItem('nazotoki-calendar-member') || ''; } catch (e) {}
-      if (saved && data.members.includes(saved)) {
-        memberSel.value = saved;
-        loadEvents();
-      }
+      const res = await fetch('data/data.json', { cache: 'no-store' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      DATA = await res.json();
     } catch (e) {
       memberSel.innerHTML = '<option value="">読み込み失敗</option>';
-      setStatus('メンバーの読み込みに失敗しました：' + e.message, true);
+      setStatus('予定データを読み込めませんでした：' + e.message, true);
+      return;
     }
+
+    updatedEl.textContent = 'Notion から取得した日時：' +
+      new Date(DATA.updatedAt).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+    memberSel.innerHTML = '<option value="">選択してください</option>';
+    DATA.members.forEach(m => {
+      const o = document.createElement('option');
+      o.value = m.name;
+      o.textContent = m.name;
+      memberSel.append(o);
+    });
+    memberSel.disabled = false;
+
+    // 前回選んだメンバーを復元
+    let saved = '';
+    try { saved = localStorage.getItem('nazotoki-calendar-member') || ''; } catch (e) {}
+    if (saved && DATA.members.some(m => m.name === saved)) memberSel.value = saved;
+    render();
   }
 
   memberSel.addEventListener('change', () => {
     try { localStorage.setItem('nazotoki-calendar-member', memberSel.value); } catch (e) {}
-    loadEvents();
+    render();
   });
-  pastChk.addEventListener('change', loadEvents);
-
-  addBtn.addEventListener('click', () => {
-    const member = memberSel.value;
-    if (!member) return;
-    location.href = apiUrl({ action: 'ics', member, past: pastChk.checked ? '1' : '0' });
-  });
+  pastChk.addEventListener('change', render);
 
   init();
 </script>

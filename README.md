@@ -2,42 +2,44 @@
 
 Notion「謎解き予定」から、選んだメンバーが参加する予定を .ics にして、各自のカレンダー（iPhone / Mac / Google カレンダーなど）に追加するページです。
 
+公開ページ: https://sprite1603.github.io/nazotoki-calendar/
+
+## しくみ
+
 ```
-GitHub Pages（index.html） ──▶ GAS ウェブアプリ（gas/Code.gs） ──▶ Notion API
+GitHub Actions（scripts/build.mjs）──▶ Notion API
+        │  メンバーごとの .ics と data.json を作る
+        ▼
+GitHub Pages（index.html が data.json を読んで表示、ボタンで .ics を開く）
 ```
 
-GitHub Pages から Notion を直接呼ぶと、ブラウザの制限で通信できません。またキーが丸見えになります。そのため、間に GAS をはさんでいます。
+- push したとき、1 時間ごと、Actions タブの「Run workflow」を押したときに Notion の最新を取り直します
+- Notion のキーはリポジトリの Secrets に保存するので、ページやコードには出ません
 
-## 1. GAS を用意する
+## 初期設定（最初の 1 回だけ）
 
-1. https://script.google.com で新しいプロジェクトを作り、`gas/Code.gs` の中身を貼り付けて保存
-2. 左の歯車（プロジェクトの設定）→「スクリプト プロパティ」に追加
-   - プロパティ: `NOTION_API_KEY`
-   - 値: Notion インテグレーションのキー（`ntn_...`）
-3. 右上「デプロイ」→「新しいデプロイ」→ 種類「ウェブアプリ」
-   - 次のユーザーとして実行: **自分**
-   - アクセスできるユーザー: **全員**
-4. 表示された URL（`https://script.google.com/macros/s/.../exec`）をコピー
-5. 動作確認: その URL の末尾に `?action=members` を付けてブラウザで開き、メンバー一覧の JSON が出れば OK
+1. **Secrets にキーを登録**
+   Settings → Secrets and variables → Actions → New repository secret
+   - Name: `NOTION_API_KEY`
+   - Secret: Notion インテグレーションのキー（`ntn_...`）
+2. **Pages の公開方法を Actions にする**
+   Settings → Pages → Build and deployment → Source を **GitHub Actions** にする
+3. **初回の公開**
+   Actions タブ →「Notion から予定を取得して公開」→「Run workflow」
 
 ※ Notion 側で、インテグレーションが「謎解き予定」DB に接続されている必要があります（DB の「…」→「接続」）。
-
-## 2. GitHub Pages で公開する
-
-1. `index.html` の `GAS_URL` に、手順 1-4 の URL を貼る
-2. `index.html` をリポジトリのいちばん上の階層に置いて push（`gas/` フォルダは置かなくても動きます）
-3. リポジトリの Settings → Pages → Branch を `main` / `(root)` にして Save
 
 ## 使い方
 
 - メンバーを選ぶと、追加される予定の一覧が表示されます（初期状態は今日以降のみ。「過去の予定も含める」にチェックで全件）
 - 「カレンダーに追加」を押すと .ics が開きます
   - iPhone: Safari で押す →「すべてを追加」
-  - Mac: ダウンロードした nazotoki.ics を開く → 追加先カレンダーを選択
-  - Google カレンダー: 設定 →「インポート」で nazotoki.ics を選択
+  - Mac: ダウンロードした .ics を開く → 追加先カレンダーを選択
+  - Google カレンダー: 設定 →「インポート」で .ics を選択
 
 ## メモ
 
-- 終了時刻のない予定は、「所要時間（分）」があればその長さ、無ければ 120 分で登録されます（`DEFAULT_MINUTES` で変更可）
+- 終了時刻のない予定は、「所要時間（分）」があればその長さ、無ければ 120 分で登録されます（`scripts/build.mjs` の `DEFAULT_MINUTES`）
 - 各予定には Notion のページ ID から作った固定の UID が付いています。2 回目以降に追加すると、アプリによっては既存の予定が更新されますが、重複して入ることもあります
-- `Code.gs` を書き換えたときは「デプロイを管理」→ 編集 →「新バージョン」で再デプロイしてください（URL は変わりません）
+- 更新間隔は `.github/workflows/pages.yml` の `cron` で変えられます（公開リポジトリなので Actions は無料）
+- 公開リポジトリで 60 日間 push が無いと、GitHub が定期実行を自動で止めます。止まったら Actions タブから再開してください
